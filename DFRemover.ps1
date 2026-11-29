@@ -1875,11 +1875,13 @@ function Show-DfMenu {
         Write-Host '   [10] 下次启动进 U 盘/PE（UEFI 一次性启动）' -ForegroundColor Green
         Write-Host '    [0] 退出' -ForegroundColor DarkGray
         Write-Host ''
-        $c = Read-Host '  请选择'
+        $c = [string](Read-Host '  请选择')
         if ([string]::IsNullOrWhiteSpace($c)) {
             $script:MenuEmpty++
             if ($script:MenuEmpty -ge 3) { Write-Host '  连续空输入，退出。' -ForegroundColor DarkGray; return }
-        } else { $script:MenuEmpty = 0 }
+            continue
+        }
+        $script:MenuEmpty = 0
         switch ($c.Trim()) {
             '1' { $s = Get-DfSnapshot; Show-DfReport -Snap $s }
             '2' { $s = Get-DfSnapshot; Show-DfReport -Snap $s; [void](New-DfOfflineKit -Snap $s -KitDir $KitDir) }
@@ -2166,11 +2168,13 @@ function Show-PeMenu {
         Write-Host '    [5] 环境自检' -ForegroundColor White
         Write-Host '    [0] 退出' -ForegroundColor DarkGray
         Write-Host ''
-        $c = Read-Host '  请选择'
+        $c = [string](Read-Host '  请选择')
         if ([string]::IsNullOrWhiteSpace($c)) {
             $script:PeEmpty++
             if ($script:PeEmpty -ge 3) { Write-Host '  连续空输入，退出。' -ForegroundColor DarkGray; return }
-        } else { $script:PeEmpty = 0 }
+            continue
+        }
+        $script:PeEmpty = 0
         switch ($c.Trim()) {
             '1' { [void](Show-PeFindings -Targets (Get-PeTargets)) }
             '2' { [void](Invoke-PeRemove) }
@@ -2189,7 +2193,7 @@ function Show-PeMenu {
 Initialize-Log
 
 Write-Host ''
-Write-Host '  冰点还原 (Deep Freeze) 强制卸载工具  v1.2.2' -ForegroundColor Cyan
+Write-Host '  冰点还原 (Deep Freeze) 强制卸载工具  v1.2.3' -ForegroundColor Cyan
 Write-Host '  ──────────────────────────────────────────────────────────────' -ForegroundColor DarkCyan
 
 $script:IsAdmin = Test-AdminRights
