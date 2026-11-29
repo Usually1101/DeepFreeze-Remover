@@ -1,4 +1,4 @@
-# Deep Freeze Remover
+﻿# Deep Freeze Remover
 
 > 忘记密码也能把「冰点还原」(Faronics Deep Freeze) 从 Windows 里彻底摘掉。
 > **绿色脚本，不装驱动、不改内核、不读密码。**
@@ -143,6 +143,15 @@ powershell -ExecutionPolicy Bypass -File .\tests\Test-OfflineClean.ps1 -Which Al
 
 **尚未验证**：真实冻结机器上的实测（开发环境没有安装冰点）；
 真实环境的差异主要在"驱动文件被内核占用"（已用重启后删除兜底）与"魔改版改名"（已加兜底匹配）。
+
+## 贡献者
+
+本项目是「人 + AI」协作的产物：
+
+- **Usually1101** —— 需求、方案取舍、验收、发布管理
+- **DeepSeek Harness**（AI 编程助手）—— 代码实现、测试用例、验证、文档撰写
+
+完整分工与"为什么 Contributors 图表里看不到 AI"的说明见 [CONTRIBUTORS.md](CONTRIBUTORS.md)。
 
 ## 代码来源与致谢
 

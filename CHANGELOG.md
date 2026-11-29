@@ -1,5 +1,21 @@
 ﻿# 更新日志
 
+## v1.2.4（2026-11-29）
+
+文档版本，功能无变化。
+
+### 新增
+
+- **CONTRIBUTORS.md**：写明「人 + AI」的分工——维护者负责需求/取舍/验收/发布，
+  AI 编程助手负责代码实现、测试用例、验证与文档。
+- README 增加「贡献者」一节。
+- 提交信息开始使用 `Co-authored-by: DeepSeek Harness` 标注 AI 参与。
+
+### 说明
+
+GitHub 的 Contributors 图表由**提交邮箱**自动归集，没有手动添加接口；
+AI 没有账号，所以不会出现在图表里，署名通过 CONTRIBUTORS.md、NOTICE.md
+与提交 trailer 体现。
 ## v1.2.3（2026-11-29）
 
 ### 修复
