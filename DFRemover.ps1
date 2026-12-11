@@ -23,6 +23,7 @@
     Guide           打开《多种卸载思路对比》教程
     BootEntry       设置“下次启动进 U 盘/PE”（UEFI 一次性启动）
     BootEntryClear  清除一次性启动项（恢复原顺序）
+    UsbCheck        检查 U 盘能不能 UEFI 引导（为什么进不去 PE）
 
   关键原理（务必理解，否则会白做）：
     冰点 = 磁盘过滤驱动(DFFilter/DeepFrz/FarDisk...) + 内核服务 + 设备类过滤器
@@ -34,7 +35,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('Menu', 'Scan', 'Auto', 'Remove', 'PrepareOffline', 'Verify', 'Doctor', 'WinRE', 'BootMenu', 'PeScan', 'PeRemove', 'PeVerify', 'Inventory', 'Guide', 'BootEntry', 'BootEntryClear')]
+    [ValidateSet('Menu', 'Scan', 'Auto', 'Remove', 'PrepareOffline', 'Verify', 'Doctor', 'WinRE', 'BootMenu', 'PeScan', 'PeRemove', 'PeVerify', 'Inventory', 'Guide', 'BootEntry', 'BootEntryClear', 'UsbCheck')]
     [string]$Mode = 'Menu',
 
     # 在线卸载时，即使检测到过滤驱动仍在运行也继续（不推荐；冻结状态下做了也白做）
@@ -1853,6 +1854,126 @@ function Invoke-BootEntry {
 }
 
 # ============================================================================
+# U 盘启动自检：为什么进不去 PE
+# ============================================================================
+function Get-DiskInfoForPath {
+    param([string]$Root)
+    try {
+        $letter = $Root.Substring(0, 1)
+        $part = Get-Partition -DriveLetter $letter -ErrorAction Stop
+        $disk = Get-Disk -Number $part.DiskNumber -ErrorAction Stop
+        return [pscustomobject]@{
+            DiskNumber = $disk.Number
+            Style      = $disk.PartitionStyle
+            BusType    = $disk.BusType
+            Model      = $disk.FriendlyName
+        }
+    } catch { return $null }
+}
+
+function Invoke-UsbBootCheck {
+    param([string]$Drive)
+
+    Write-Rule 'U 盘启动自检（为什么进不去 PE）'
+
+    if (-not (Test-UefiFirmware)) {
+        Write-Log '  本机是 Legacy BIOS，下面的判断针对 UEFI 目标机，仅供参考。' 'WARN'
+    }
+
+    # ---------- 选盘 ----------
+    $vols = @()
+    if ($Drive) {
+        $vols = @(Get-Volume -DriveLetter ($Drive.TrimEnd(':', '\')) -ErrorAction SilentlyContinue)
+    } else {
+        $vols = @(Get-Volume -ErrorAction SilentlyContinue | Where-Object { $_.DriveType -eq 'Removable' -and $_.DriveLetter })
+        if ($vols.Count -eq 0) {
+            Write-Log '  没有检测到可移动磁盘。' 'ERROR'
+            Write-Log '  请插上 U 盘后重试；或用 -Drive E: 手动指定盘符。' 'DIM'
+            return $false
+        }
+        if ($vols.Count -gt 1) {
+            Write-Log ('  检测到 {0} 个可移动磁盘：' -f $vols.Count)
+            for ($i = 0; $i -lt $vols.Count; $i++) {
+                Write-Host ("    [{0}] {1}: {2} ({3})" -f ($i + 1), $vols[$i].DriveLetter, $vols[$i].FileSystemLabel, $vols[$i].FileSystem) -ForegroundColor White
+            }
+            $s = Read-Host '  选择序号'
+            $n = 1
+            if ([int]::TryParse($s, [ref]$n) -and $n -ge 1 -and $n -le $vols.Count) { $vols = @($vols[$n - 1]) }
+            else { $vols = @($vols[0]) }
+        }
+    }
+    if ($vols.Count -eq 0) {
+        Write-Log '  找不到指定的盘符。' 'ERROR'
+        return $false
+    }
+
+    $v = $vols[0]
+    $root = $v.DriveLetter + ':\'
+    Write-Log ('  目标：' + $root + '   FS=' + $v.FileSystem + '   标签=' + $v.FileSystemLabel + '   容量=' + [math]::Round($v.Size / 1GB, 1) + ' GB') 'OK'
+    Write-Host ''
+
+    $ok = New-Object System.Collections.ArrayList
+    $bad = New-Object System.Collections.ArrayList
+
+    # ---------- 文件系统 ----------
+    switch ($v.FileSystem) {
+        'FAT32' { [void]$ok.Add('文件系统 FAT32 —— UEFI 固件通用') }
+        'NTFS' { [void]$bad.Add('文件系统是 NTFS —— 不少固件（尤其教育一体机）只从 FAT32 的 U 盘引导，建议改 FAT32') }
+        'exFAT' { [void]$bad.Add('文件系统是 exFAT —— 多数固件不支持从 exFAT 引导，建议改 FAT32') }
+        default { [void]$bad.Add('文件系统 ' + $v.FileSystem + ' —— UEFI 引导通常要求 FAT32') }
+    }
+
+    # ---------- 分区表 ----------
+    $di = Get-DiskInfoForPath -Root $root
+    if ($di) {
+        switch ($di.Style) {
+            'GPT' { [void]$ok.Add('分区表 GPT（' + $di.Model + '）') }
+            'MBR' {
+                if (Test-Path (Join-Path $root 'EFI')) { [void]$ok.Add('分区表 MBR，但带 EFI 目录（部分固件可引导）') }
+                else { [void]$bad.Add('分区表 MBR 且没有 EFI 目录 —— 这是 Legacy 启动盘，UEFI 机器不认') }
+            }
+            default { [void]$ok.Add('分区表 ' + $di.Style) }
+        }
+    }
+
+    # ---------- 引导文件 ----------
+    $efiBoot = Join-Path $root 'EFI\BOOT\BOOTX64.EFI'
+    $efiMs = Join-Path $root 'EFI\Microsoft\Boot\bootmgfw.efi'
+    $efi32 = Join-Path $root 'EFI\BOOT\BOOTIA32.EFI'
+    $bootWim = Join-Path $root 'sources\boot.wim'
+
+    if (Test-Path $efiBoot) { [void]$ok.Add('EFI\BOOT\BOOTX64.EFI 存在（UEFI 回退引导路径）') }
+    elseif (Test-Path $efiMs) { [void]$ok.Add('EFI\Microsoft\Boot\bootmgfw.efi 存在') }
+    elseif (Test-Path $efi32) { [void]$ok.Add('EFI\BOOT\BOOTIA32.EFI 存在（32 位 UEFI）') }
+    else { [void]$bad.Add('缺少 EFI\BOOT\BOOTX64.EFI —— 固件找不到引导文件，这是"进不去 PE"最常见的原因') }
+
+    if (Test-Path $bootWim) { [void]$ok.Add('sources\boot.wim 存在（PE/安装映像）') }
+    else { [void]$bad.Add('缺少 sources\boot.wim —— 这不像 PE 或 Windows 安装盘') }
+
+    if (Test-Path (Join-Path $root 'bootmgr')) { [void]$ok.Add('bootmgr 存在（Legacy 引导，兼容旧机器）') }
+
+    foreach ($x in $ok) { Write-Host ('  ✔ ' + $x) -ForegroundColor Green }
+    foreach ($x in $bad) { Write-Host ('  ✘ ' + $x) -ForegroundColor Yellow }
+
+    # ---------- 结论 ----------
+    Write-Rule '结论'
+    if ($bad.Count -eq 0) {
+        Write-Log '  这个 U 盘具备 UEFI 引导条件。' 'OK'
+        Write-Log '  目标机仍进不去的话，按顺序排查：' 'DIM'
+        Write-Log '    1) 换 USB 2.0 口（很多机型只从特定口引导）' 'DIM'
+        Write-Log '    2) 目标机按 [10] 选 "EFI USB Device"，或高级启动 →【使用设备】' 'DIM'
+        Write-Log '    3) 目标机 BIOS 关掉 Secure Boot，或临时开 CSM 试试' 'DIM'
+        Write-Log '    4) 换官方 Windows 11 ISO 做的安装盘（兼容性最稳）' 'DIM'
+        return $true
+    }
+
+    Write-Log ('  发现 {0} 处问题 —— 目标机基本不可能从这个盘进 PE。' -f $bad.Count) 'ERROR'
+    Write-Log '  最快的修法：用 PE 制作工具（微PE / 优启通）重做，' 'WARN'
+    Write-Log '  制作时选 "UEFI" 或 "UEFI + Legacy 双模式"，分区选 FAT32。' 'WARN'
+    return $false
+}
+
+# ============================================================================
 # 菜单
 # ============================================================================
 $script:MenuEmpty = 0
@@ -1873,6 +1994,7 @@ function Show-DfMenu {
         Write-Host '    [8] 导出配置清单（不含密码，重装时对照）' -ForegroundColor White
         Write-Host '    [9] 卸载思路对比（打开教程）' -ForegroundColor White
         Write-Host '   [10] 下次启动进 U 盘/PE（UEFI 一次性启动）' -ForegroundColor Green
+        Write-Host '   [11] 检查 U 盘能不能引导（进不去 PE 先跑这个）' -ForegroundColor Yellow
         Write-Host '    [0] 退出' -ForegroundColor DarkGray
         Write-Host ''
         $c = [string](Read-Host '  请选择')
@@ -1902,6 +2024,7 @@ function Show-DfMenu {
             '8' { $s = Get-DfSnapshot; [void](Invoke-DfExportConfig -Snap $s) }
             '9' { Show-UninstallGuide }
             '10' { [void](Invoke-BootEntry -DryRun:$DryRun) }
+            '11' { [void](Invoke-UsbBootCheck) }
             '6' {
                 Show-NoUsbOptions
                 $a = Read-Host '  现在准备"用系统自带恢复环境"的方案吗？输入 Y 继续'
@@ -2193,7 +2316,7 @@ function Show-PeMenu {
 Initialize-Log
 
 Write-Host ''
-Write-Host '  冰点还原 (Deep Freeze) 强制卸载工具  v1.2.4' -ForegroundColor Cyan
+Write-Host '  冰点还原 (Deep Freeze) 强制卸载工具  v1.3.0' -ForegroundColor Cyan
 Write-Host '  ──────────────────────────────────────────────────────────────' -ForegroundColor DarkCyan
 
 $script:IsAdmin = Test-AdminRights
@@ -2278,6 +2401,7 @@ try {
         'Guide' { Show-UninstallGuide }
         'BootEntry' { [void](Invoke-BootEntry -DryRun:$DryRun) }
         'BootEntryClear' { [void](Clear-OneTimeBoot) }
+        'UsbCheck' { [void](Invoke-UsbBootCheck -Drive $KitDir) }
         'WinRE' {
             Show-NoUsbOptions
             [void](Invoke-WinREPrep -Volume $StageVolume -DryRun:$DryRun -StageOnly:$StageOnly)
